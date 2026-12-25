@@ -1,0 +1,13 @@
+//
+// Do any local configuration here
+//
+
+zone "example.com" IN {
+    type master;
+    file "db.example.com";
+};
+
+zone "0.0.10.IN-ADDR.ARPA" IN {
+    type master;
+    file "db.10.0.0";
+};

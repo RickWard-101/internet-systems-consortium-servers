@@ -1,30 +1,28 @@
 
-# BIND9 SERVER
+# BIND9 SERVER - IPv4 local authoritative DNS server
 
 __Install Named BIND9__
 ```
 sudo apt update && sudo apt install -y bind9 bind9utils bind9-doc 
 ```
  
-Before going into the configuration you must have a basic understanding of the configuration Files.
-Directory for this files are at `/etc/bind/`
+Basic understanding of the configuration Files. Directory of BIND9 is at `/etc/bind/`
 
 **named.conf**: The main configuration file that includes other configuration files like 
 `named.conf.local` and `named.conf.options`. It also specifies where to find the root hints 
 (`named.root-hints`). 
+
+**named.root-hints**: Lists the root DNS servers necessary for resolving domains 
+outside your local network.
   
-**named.conf.local**: This is where you define your DNS zones. You will create forward and 
-reverse DNS zones here.
+**named.conf.local**: This is where you define your DNS local zones. creation of forward and 
+reverse DNS zones.
    
 **named.conf.options**: Contains global settings for the BIND server, such as listening 
 interfaces and logging. Tells bind9 where to find files.
    
-**named.root-hints**: Lists the root DNS servers necessary for resolving domains 
-outside your local network.
-   
 **rndc.key**: Used for remote control of the BIND server, allowing you to manage it over 
 the network.
- 
  
 Bind9 can work as 3 types of DNS servers.
 1. Caching nameserver - Recursion or Forwarding.
@@ -32,7 +30,8 @@ Bind9 can work as 3 types of DNS servers.
 3. Secondary master. 
 
 I like to start from `named.conf.options`.
-First identify which interface BIND9 should listen on. WAN IP example: `192.168.122.122`, and LAN IP example `10.0.0.1`.
+First identify which interface BIND9 should listen on. WAN IP example: `192.168.122.122`, and LAN IP example `10.0.0.1`. 
+*NOTE*: 2 networking interfaces needed!
 Since we want it to listen on the internal LAN interface with IP `10.0.0.1`, add the following line:
 
 ```
@@ -43,12 +42,10 @@ options {
 
 ```
 
-Now, declare zones in BIND9 so we can define which domains BIND9 owns.
+Declare zones in BIND9 so we can define which domains BIND9 owns.
 Open the local zone config file located at `/etc/bind/named.conf.local`
 
-Wipe any previous test edits and paste these clean zone declarations:
- 
-Forward Zone: map example.com names to IPs
+Forward Zone: maps example.com names to IPs
 ```
 zone "example.com" IN {
          type master;
@@ -56,7 +53,7 @@ zone "example.com" IN {
      };
 ```
 
-Reverse Zone: 10.0.0.1.x to names
+Reverse Zone: maps 10.0.0.1.x to names
 ```
 zone "0.0.10.IN-ADDR.ARPA" IN {
          type master;
@@ -65,7 +62,7 @@ zone "0.0.10.IN-ADDR.ARPA" IN {
 ```
 This tells BIND9: "I am the Master authority for example.com and 
 10.0.0.x. Here are the paths to the database files where my records are stored." 
-If you setup the secondary master put `allow-transfer { 192.168.122.122; };`
+*If you setup the secondary master put* `allow-transfer { 192.168.122.122; };`
 
 Create the Forward Zone Database, name to ip. (RECORDS):
 ```
@@ -74,7 +71,7 @@ sudo vim /etc/bind/db.example.com
 Paste the following complete zone configuration:
 
 ```
-$TTL    604800
+$TTL 86400
 @       IN      SOA     ns1.example.com. admin.example.com. (
                          1          ; Serial number
                          86400      ; Refresh
@@ -82,16 +79,13 @@ $TTL    604800
                          604800     ; Expire
                          86400 )    ; Minimum
 @       IN      NS      ns1.example.com.
-@       IN      NS      ns2.example.com.
-;
 ns1     IN      A       10.0.0.1
-ns2     IN      A       10.0.0.1
 @       IN      A       10.0.0.1
-www     IN      A       10.0.0.2
+www     IN      A       10.0.0.1
 ```
 
 Create the Reverse Zone Database, IP to name.
-Create a new Reverse database file:
+
 ```
 sudo vim /etc/bind/db.10.0.0.
 ```
@@ -105,13 +99,26 @@ $TTL 86400
                          7200       ; Retry
                          604800     ; Expire
                          86400 )    ; Minimum
-
 @       IN      NS      ns1.example.com.
-@       IN      NS      ns2.example.com.
-;
 1       IN      PTR     example.com.
-2       IN      PTR     www.example.com.
 ```
+Quick breakdown of what is going on here:
+@ = Domain 
+IN = Internet
+SOA = Source of authority
+NS = Name server
+A = IPv4
+__
+On forward record:
+The source of authority is in name server 1 and the email is admin@example.com.
+the @ is ns1 and ns1 is at ipv4 10.0.0.1.
+__
+on reverse record:
+On forward record:
+The source of authority is in name server 1 and the email is admin@example.com.
+the @ is ns1 and ns1 is at the REVERSED ipv4 10.0.0.1. PTR only takes the last octet of IPv4.
+If you want to set a PTR for www and more you cannot use 1. BIND9 will give error.
+
 
 Ensure that the zone files are readable by the BIND user (usually `bind`):
 
@@ -131,15 +138,14 @@ If both zone checks output OK, restart BIND9:
 ```
 sudo systemctl restart bind9
 ```
-__installation is finish but we need to forward it or make it be recursive__
+__Installation is finish but we need to forward it or make it be recursive__
 
 Before going into that, we need our clients to be able to acess the internet.
 For that activate forward of IP on kernel:
 ```   
 sudo sysctl -w net.ipv4.ip_forward=1
 ```
-then open sysctl.conf at `/etc/sysctl.conf` and 
-inside the file write:
+then open sysctl.conf at `/etc/sysctl.conf` and inside the file write:
 ```
 net.ipv4.ip_forward=1
 ```
@@ -147,11 +153,11 @@ close and save it by doing sudo `sysctl --system` or `sudo sysctl -p`
 
 Activate NAT to the interface with exit to WAN (internet this case):
 (replace WAN interface with your actual interface name, e.g. eth0)
+Since it is IPv4 i choose iptables but for IPv6 it needs to be nftables!
 ```
 sudo iptables -A FORWARD -i <LAN-if> -o <WAN-if> -m state --state RELATED,ESTABLISHED -j ACCEPT
 sudo iptables -A FORWARD -i <LAN-if> -o <WAN-if> -j ACCEPT
 sudo iptables -t nat -A POSTROUTING -o <WAN-if> -j MASQUERADE
-
 ```
 To save rules after reboot on Debian must do:
 ```
